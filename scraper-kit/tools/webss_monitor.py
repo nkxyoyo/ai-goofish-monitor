@@ -91,6 +91,11 @@ RESULT_XPATH = "/html/body/div[1]/div[3]/div/div[3]/div/div/div[1]/div/a"
 # scraper-kit 的 Cookie 状态目录（放在本程序旁边）
 STATE_DIR = str(Path(__file__).resolve().parent / ".scraper_state")
 
+# 本地代理：浏览器能访问但本程序连不上时，几乎都是浏览器走了系统代理
+# 而 curl 直连。把你的代理地址填到这里（常见端口：Clash 7890、
+# v2rayN http 10809、SSR 1080）。填好后 Tier1/Tier2/手动验证全程走代理。
+PROXY = None  # 例："http://127.0.0.1:7890"；不走代理保持 None
+
 
 # ------------------------- 解析器 ------------------------- #
 
@@ -298,7 +303,7 @@ class ClipboardMonitor:
                 return
             print(f"开始采集：关键字 '{keyword}'（翻页间隔 3-8 秒，请耐心等待）")
             config = ScrapeConfig(search_url_template=SEARCH_URL_TEMPLATE,
-                                 state_dir=STATE_DIR)
+                                 state_dir=STATE_DIR, proxy=PROXY)
             fetcher = TieredFetcher(config)
             scraper = SearchScraper(config, WebssSearchParser(), fetcher=fetcher)
             try:
