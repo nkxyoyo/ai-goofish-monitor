@@ -328,6 +328,17 @@ fetcher.solve_challenge_manually("https://example.com/")
   明显改善。仍被秒关（block 页）时执行 **`pip install patchright`**——
   浏览器层自动改用这一反检测内核（Playwright 的补丁分支，API 完全一致，
   无需改任何代码），之后先 `solve_challenge_manually()` 过一次。
+  最后一招是**真浏览器（CDP）模式**：让程序连接你自己启动的那个 Chrome：
+
+  ```bash
+  # 1) 完全退出 Chrome；2) 用调试端口启动它（Win+R）：
+  "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+  ```
+
+  然后配置 `ScrapeConfig(cdp_url="http://127.0.0.1:9222")`。程序会在该
+  浏览器的新标签页里访问目标站（真实配置/历史/插件，指纹 100% 真实，
+  无任何注入；Cookie 只同步目标站域）。走 CDP 模式时建议同时把
+  `headless=False`，并注意该 Chrome 需与采集时使用同一代理。
 
 **Q3：总是 429 / `RateLimitedError`？**
 

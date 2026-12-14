@@ -97,6 +97,15 @@ STATE_DIR = str(Path(__file__).resolve().parent / ".scraper_state")
 # v2rayN http 10809、SSR 1080）。填好后 Tier1/Tier2/手动验证全程走代理。
 PROXY = None  # 例："http://127.0.0.1:7890"；不走代理保持 None
 
+# 真浏览器模式（终极反封锁）：连接你自己启动的 Chrome。用法：
+#   1) 完全退出 Chrome（托盘也退掉）
+#   2) Win+R 执行：
+#      "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
+#   3) 下面填 CDP_URL = "http://127.0.0.1:9222"
+# 组件会在该浏览器的新标签页里访问目标站（100% 真实指纹），仅同步
+# 目标站的 Cookie。不需要时保持 None。
+CDP_URL = None  # 例："http://127.0.0.1:9222"
+
 # 翻页间隔（秒，区间内随机）。调小可加速，但间隔越小越容易被
 # Cloudflare 盯上（429 限流/挑战概率上升）。参考：
 #   稳妥：(1.0, 3.0)    激进：(0.5, 1.5)   默认：(3.0, 8.0)
@@ -310,7 +319,8 @@ class ClipboardMonitor:
             print(f"开始采集：关键字 '{keyword}'（翻页间隔 3-8 秒，请耐心等待）")
             config = ScrapeConfig(search_url_template=SEARCH_URL_TEMPLATE,
                                  state_dir=STATE_DIR, proxy=PROXY,
-                                 page_delay_range=PAGE_DELAY_RANGE)
+                                 page_delay_range=PAGE_DELAY_RANGE,
+                                 cdp_url=CDP_URL)
             fetcher = TieredFetcher(config)
             scraper = SearchScraper(config, WebssSearchParser(), fetcher=fetcher)
             try:

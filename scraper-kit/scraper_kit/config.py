@@ -50,6 +50,9 @@ class ScrapeConfig:
     headless: bool = True         # 无头模式；手动验证时始终有头，不受此项影响
     challenge_wait_seconds: int = 25    # Tier2 自动过验证的最长等待
     manual_wait_seconds: int = 300      # Tier3 人工点验证的最长等待
+    cdp_url: str | None = None    # 真浏览器模式：连接本机已启动的 Chrome
+                                   # （CDP 协议地址，如 "http://127.0.0.1:9222"），
+                                   # 指纹 100% 真实，详见 README FAQ Q2
 
     # ---- 状态 ----
     state_dir: str = ".scraper_state"    # Cookie 等持久化文件的目录

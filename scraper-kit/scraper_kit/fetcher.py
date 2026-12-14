@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
 from http.cookiejar import Cookie as StdCookie
 from pathlib import Path
+from urllib.parse import urlparse
 
 from curl_cffi import requests as curl_requests
 
@@ -32,11 +34,11 @@ from .ratelimit import RateLimiter
 
 logger = logging.getLogger(__name__)
 
-_BROWSER_ARGS = [
-    "--disable-blink-features=AutomationControlled",  # 去掉自动化特征
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-]
+_BROWSER_ARGS = ["--disable-blink-features=AutomationControlled"]
+# --no-sandbox 等仅在 Linux/root（Docker 等）环境需要；
+# Windows 本机真实 Chrome 传这些参数反而多一份非原生指纹
+if sys.platform.startswith("linux"):
+    _BROWSER_ARGS += ["--no-sandbox", "--disable-dev-shm-usage"]
 
 # 浏览器反检测注入（覆盖 Cloudflare 常查的自动化特征）
 _STEALTH_JS = """
@@ -197,39 +199,26 @@ class TieredFetcher:
         goto_timeout = int(self.config.timeout * 2 * 1000)
 
         logger.info("启动浏览器 (manual=%s, headless=%s): %s", manual, headless, url)
-        # 持久化用户配置目录：浏览器侧的 Cookie / CF 信任跨次运行累积
-        profile_dir = Path(self.config.state_dir) / "browser_profile"
-        profile_dir.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as pw:
-            context = None
-            # 优先本机真实 Chrome（指纹最接近正常用户），未安装时回退自带 Chromium
-            for channel in ("chrome", None):
-                try:
-                    launch_kwargs = {
-                        "user_data_dir": str(profile_dir),
-                        "headless": headless,
-                        "args": _BROWSER_ARGS,
-                        "user_agent": self.config.user_agent,
-                        "viewport": {"width": 1366, "height": 900},
-                        "locale": "zh-CN",
-                    }
-                    if channel:
-                        launch_kwargs["channel"] = channel
-                    if self.config.proxy:
-                        launch_kwargs["proxy"] = {"server": self.config.proxy}
-                    context = pw.chromium.launch_persistent_context(**launch_kwargs)
-                    break
-                except Exception as exc:
-                    if channel is None:
-                        raise
-                    logger.warning("本机 Chrome 不可用（%s），回退自带 Chromium", exc)
-            try:
-                context.add_init_script(_STEALTH_JS)
-                cookies = self._cookies_for_playwright()
-                if cookies:
-                    context.add_cookies(cookies)
+            if self.config.cdp_url:
+                # 真浏览器模式：连接用户自己启动的 Chrome（CDP 协议）。
+                # 真实配置/历史/插件，指纹 100% 真实，且不做任何注入。
+                logger.info("通过 CDP 连接本机浏览器: %s", self.config.cdp_url)
+                browser = pw.chromium.connect_over_cdp(self.config.cdp_url)
+                context = browser.contexts[0]
+                page = context.new_page()  # 在用户的浏览器里开新标签页
+            else:
+                context = self._launch_browser_context(pw, headless)
                 page = context.pages[0] if context.pages else context.new_page()
+            try:
+                if not self.config.cdp_url:
+                    context.add_init_script(_STEALTH_JS)
+                    cookies = self._cookies_for_playwright()
+                    if cookies:
+                        context.add_cookies(cookies)
                 page.goto(url, timeout=goto_timeout, wait_until="domcontentloaded")
+                if not self.config.cdp_url:
+                    self._sync_browser_user_agent(page)
 
                 if manual:
                     print(f"[scraper_kit] 已打开浏览器窗口，请完成人机验证"
@@ -245,9 +234,17 @@ class TieredFetcher:
                         self._try_click_challenge(page)
                     time.sleep(1.0)
                 html = page.content()
-                self._save_cookies(context.cookies())
+                cookies = context.cookies()
+                if self.config.cdp_url:
+                    # 真浏览器模式只同步目标域的 Cookie，不动用户其它站点的
+                    host = (urlparse(url).hostname or "").lower()
+                    cookies = [c for c in cookies
+                               if host.endswith(
+                                   (c.get("domain") or "").lower().lstrip("."))]
+                self._save_cookies(cookies)
             finally:
-                context.close()
+                if not self.config.cdp_url:  # CDP 模式不关闭用户自己的浏览器
+                    context.close()
 
         # 用过检 Cookie 重建 Tier1 会话：后续请求回到高速通道
         self.close()
@@ -269,6 +266,49 @@ class TieredFetcher:
             )
         self.last_tier = 2
         return html
+
+    def _launch_browser_context(self, pw, headless):
+        """启动组件自己的浏览器上下文：优先本机真实 Chrome（保留原生 UA，
+        指纹最接近正常用户），未安装时回退自带 Chromium（需覆盖 UA）。"""
+        # 持久化用户配置目录：浏览器侧的 Cookie / CF 信任跨次运行累积
+        profile_dir = Path(self.config.state_dir) / "browser_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        for channel in ("chrome", None):
+            try:
+                kwargs = {
+                    "user_data_dir": str(profile_dir),
+                    "headless": headless,
+                    "args": _BROWSER_ARGS,
+                    "viewport": {"width": 1366, "height": 900},
+                    "locale": "zh-CN",
+                }
+                if channel is None:
+                    # 自带 Chromium 必须覆盖 UA（无头时 UA 会暴露 HeadlessChrome）
+                    kwargs["user_agent"] = self.config.user_agent
+                else:
+                    # 真实 Chrome 用原生 UA：覆盖成固定 UA 与实际引擎版本
+                    # 不一致，本身就是 bot 信号（cf_clearance 也要求两 Tier 一致）
+                    kwargs["channel"] = channel
+                if self.config.proxy:
+                    kwargs["proxy"] = {"server": self.config.proxy}
+                return pw.chromium.launch_persistent_context(**kwargs)
+            except Exception as exc:
+                if channel is None:
+                    raise
+                logger.warning("本机 Chrome 不可用（%s），回退自带 Chromium", exc)
+
+    def _sync_browser_user_agent(self, page):
+        """把真实 Chrome 的原生 UA 同步给 config（Tier1 随后共用同一 UA）。"""
+        try:
+            real_ua = page.evaluate("navigator.userAgent")
+        except Exception:  # noqa: BLE001 - 读取失败不影响主流程
+            return
+        if not real_ua:
+            return
+        real_ua = real_ua.replace("HeadlessChrome/", "Chrome/")
+        if real_ua != self.config.user_agent:
+            logger.info("同步真实浏览器 UA: %s", real_ua)
+            self.config.user_agent = real_ua
 
     @staticmethod
     def _try_click_challenge(page):
