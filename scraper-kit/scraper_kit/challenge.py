@@ -20,6 +20,14 @@ _MARKERS = (
     "cf-error-details",
 )
 
+# 直接封禁页标记：不是人机验证，是 IP 被 Cloudflare 拒之门外，
+# 等待/点击/换浏览器层都无效，只能更换出口 IP
+_BLOCK_MARKERS = (
+    "you have been blocked",
+    "error 1020",               # Cloudflare 防火墙规则拒绝
+    "sorry, you have been blocked",
+)
+
 
 def looks_like_challenge(status_code: int, headers, html: str) -> bool:
     """判断响应是否为 Cloudflare 挑战/拦截页。
@@ -40,3 +48,9 @@ def looks_like_challenge(status_code: int, headers, html: str) -> bool:
     if status_code in (403, 503) and "cloudflare" in low:
         return True
     return False
+
+
+def looks_like_block(html: str) -> bool:
+    """判断是否为 Cloudflare 直接封禁页（IP 被拉黑，过验证无意义）。"""
+    low = (html or "").lower()
+    return any(marker in low for marker in _BLOCK_MARKERS)

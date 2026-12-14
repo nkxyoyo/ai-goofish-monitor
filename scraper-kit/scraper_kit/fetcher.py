@@ -25,7 +25,7 @@ from pathlib import Path
 
 from curl_cffi import requests as curl_requests
 
-from .challenge import looks_like_challenge
+from .challenge import looks_like_block, looks_like_challenge
 from .config import ScrapeConfig
 from .exceptions import ChallengeBlockedError, FetchError, RateLimitedError
 from .ratelimit import RateLimiter
@@ -130,6 +130,12 @@ class TieredFetcher:
             raise RateLimitedError(f"HTTP 429 被限流: {url}")
         html = resp.text
         if looks_like_challenge(resp.status_code, resp.headers, html):
+            if looks_like_block(html):
+                raise ChallengeBlockedError(
+                    f"出口 IP 被 Cloudflare 直接封禁（you have been blocked）: {url}\n"
+                    "这不是人机验证，浏览器层也过不去：请更换代理节点，"
+                    "并清空 state 目录（.scraper_state）后重试。"
+                )
             logger.info("Tier1 命中 Cloudflare 挑战，升级 Tier2 无头浏览器: %s", url)
             return self._browser_fetch(url, manual=False)
         if resp.status_code >= 400:
@@ -188,6 +194,8 @@ class TieredFetcher:
                 deadline = time.time() + wait
                 while time.time() < deadline:
                     html = page.content()
+                    if looks_like_block(html):
+                        break  # 直接封禁页：等待与点击都无意义
                     if not looks_like_challenge(200, None, html):
                         break  # 验证已通过
                     if not manual:
@@ -203,6 +211,12 @@ class TieredFetcher:
         self._session = self._new_session()
 
         if looks_like_challenge(200, None, html):
+            if looks_like_block(html):
+                raise ChallengeBlockedError(
+                    f"出口 IP 被 Cloudflare 直接封禁（you have been blocked）: {url}\n"
+                    "这不是人机验证，请更换代理节点，并清空 state 目录"
+                    "（.scraper_state）后重试。"
+                )
             raise ChallengeBlockedError(
                 f"Cloudflare 验证未能通过: {url}\n"
                 "解决办法：\n"
