@@ -38,11 +38,29 @@ _BROWSER_ARGS = [
     "--disable-dev-shm-usage",
 ]
 
-# 最小化浏览器反检测注入
+# 浏览器反检测注入（覆盖 Cloudflare 常查的自动化特征）
 _STEALTH_JS = """
 Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
 window.chrome = window.chrome || { runtime: {} };
 Object.defineProperty(navigator, 'languages', {get: () => ['zh-CN', 'zh', 'en']});
+Object.defineProperty(navigator, 'plugins', {get: () => [
+    {name: 'Chrome PDF Plugin'},
+    {name: 'Chrome PDF Viewer'},
+    {name: 'Native Client'}
+]});
+Object.defineProperty(navigator, 'mimeTypes', {get: () => [
+    {type: 'application/pdf'},
+    {type: 'application/x-google-chrome-pdf'}
+]});
+if (window.Notification) {
+    Object.defineProperty(Notification, 'permission', {get: () => 'denied'});
+}
+const _origGetParam = WebGLRenderingContext.prototype.getParameter;
+WebGLRenderingContext.prototype.getParameter = function (param) {
+    if (param === 37445) return 'Intel Inc.';
+    if (param === 37446) return 'Intel Iris OpenGL 2.1';
+    return _origGetParam.call(this, param);
+};
 """
 
 
@@ -170,22 +188,38 @@ class TieredFetcher:
         goto_timeout = int(self.config.timeout * 2 * 1000)
 
         logger.info("启动浏览器 (manual=%s, headless=%s): %s", manual, headless, url)
+        # 持久化用户配置目录：浏览器侧的 Cookie / CF 信任跨次运行累积
+        profile_dir = Path(self.config.state_dir) / "browser_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as pw:
-            launch_kwargs = {"headless": headless, "args": _BROWSER_ARGS}
-            if self.config.proxy:
-                launch_kwargs["proxy"] = {"server": self.config.proxy}
-            browser = pw.chromium.launch(**launch_kwargs)
+            context = None
+            # 优先本机真实 Chrome（指纹最接近正常用户），未安装时回退自带 Chromium
+            for channel in ("chrome", None):
+                try:
+                    launch_kwargs = {
+                        "user_data_dir": str(profile_dir),
+                        "headless": headless,
+                        "args": _BROWSER_ARGS,
+                        "user_agent": self.config.user_agent,
+                        "viewport": {"width": 1366, "height": 900},
+                        "locale": "zh-CN",
+                    }
+                    if channel:
+                        launch_kwargs["channel"] = channel
+                    if self.config.proxy:
+                        launch_kwargs["proxy"] = {"server": self.config.proxy}
+                    context = pw.chromium.launch_persistent_context(**launch_kwargs)
+                    break
+                except Exception as exc:
+                    if channel is None:
+                        raise
+                    logger.warning("本机 Chrome 不可用（%s），回退自带 Chromium", exc)
             try:
-                context = browser.new_context(
-                    user_agent=self.config.user_agent,
-                    viewport={"width": 1366, "height": 900},
-                    locale="zh-CN",
-                )
                 context.add_init_script(_STEALTH_JS)
                 cookies = self._cookies_for_playwright()
                 if cookies:
                     context.add_cookies(cookies)
-                page = context.new_page()
+                page = context.pages[0] if context.pages else context.new_page()
                 page.goto(url, timeout=goto_timeout, wait_until="domcontentloaded")
 
                 if manual:
@@ -204,7 +238,7 @@ class TieredFetcher:
                 html = page.content()
                 self._save_cookies(context.cookies())
             finally:
-                browser.close()
+                context.close()
 
         # 用过检 Cookie 重建 Tier1 会话：后续请求回到高速通道
         self.close()

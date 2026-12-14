@@ -315,54 +315,66 @@ fetcher.solve_challenge_manually("https://example.com/")
 仍失败 → 换代理 IP（当前 IP 已被 Cloudflare 标记）或调大
 `challenge_wait_seconds` 再试。
 
-**Q2：总是 429 / `RateLimitedError`？**
+**Q2：浏览器窗口里是 "You have been blocked" 而不是验证框？**
+
+这不是人机验证，是 Cloudflare 在防火墙层面拒绝了访问者。先用普通浏览器
+（走同一代理节点）访问目标站做对照：
+
+- 普通浏览器**也** blocked → 出口 IP 被拉黑：更换代理节点，并删除
+  `state_dir`（默认 `.scraper_state`，含 `browser_profile/`）后重试；
+- 普通浏览器正常 → 是自动化浏览器指纹被识别：浏览器层会优先使用**本机
+  真实 Chrome**（未安装则回退自带 Chromium）并持久化用户配置
+  （`browser_profile/`）以累积 CF 信任；安装真实 Google Chrome 后重试
+  明显改善。仍未通过时先 `solve_challenge_manually()` 过一次。
+
+**Q3：总是 429 / `RateLimitedError`？**
 
 请求频率对该站过高。调大 `page_delay_range`/`keyword_delay_range`（如翻倍）；
 确认上层没有并发调用。组件会自动退避重试，重试耗尽才抛出。
 
-**Q3：明明手动过验证成功了，下次运行又要验证？**
+**Q4：明明手动过验证成功了，下次运行又要验证？**
 
 检查两点：① `user_agent` 是否与上次运行一致（cf_clearance 与 UA 绑定，
 改 UA 即失效，组件会打 WARNING 日志）；② 是否更换了代理 IP（同理）；
 ③ Cookie 本身有有效期（`cf_clearance` 通常 30 分钟～数小时），过期属正常。
 
-**Q4：翻页提前停了 / 结果比浏览器里看到的少？**
+**Q5：翻页提前停了 / 结果比浏览器里看到的少？**
 
 依次检查：① 某些页可能真的只有极少结果甚至 0 条——0 条会触发停止，
 若该站存在"空页但后面还有内容"的情况，在 Parser 里实现
 `is_last_page`（读翻页按钮的禁用状态最可靠）；② 若末页之后站点回显
 首页内容，重复页检测会停止——这是正确行为；③ `max_pages` 是否太小。
 
-**Q5：结果重复产出？**
+**Q6：结果重复产出？**
 
 重复页检测基于"连续两页 HTML 完全相同"，若页面有随机广告导致哈希
 变化、而内容实际相同，可改在 Parser 里返回 `is_last_page=True`（基于
 下一页按钮状态判断），并在上层按 `url` 字段去重。
 
-**Q6：想看组件在干什么？**
+**Q7：想看组件在干什么？**
 
 ```python
 import logging
 logging.basicConfig(level=logging.INFO)   # 升级/重试/停止原因都有日志
 ```
 
-**Q7：详情页 URL 从哪来？**
+**Q8：详情页 URL 从哪来？**
 
 通常来自搜索结果的 `items[i]["url"]`（Parser 里用 `urljoin` 转绝对链接），
 把两个组件用同一个 `fetcher` 串起来即可（见"快速上手 3"）。
 
-**Q8：能并发跑多个关键字加速吗？**
+**Q9：能并发跑多个关键字加速吗？**
 
 不建议。并发是触发 Cloudflare 和 IP 封禁的最快方式。真有大量关键字：
 保持顺序 + 跑批间隔拉长（比如分天跑），或换住宅代理池轮换
 `proxy`（每个 fetcher 实例一个出口 IP）。
 
-**Q9：`solve_challenge_manually` 之后窗口怎么一直不关？**
+**Q10：`solve_challenge_manually` 之后窗口怎么一直不关？**
 
 它在等你完成验证（最长 `manual_wait_seconds`，默认 300 秒）。完成验证后
 下一秒窗口自动关闭；超时未通过会抛 `ChallengeBlockedError`。
 
-**Q10：想抓的站点没有 Cloudflare？**
+**Q11：想抓的站点没有 Cloudflare？**
 
 一样可用。Tier1 直接命中，Tier2/3 永远不会被触发，行为就是一个带
 随机限速和重试的礼貌采集客户端。
