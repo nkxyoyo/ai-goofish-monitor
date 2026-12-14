@@ -325,7 +325,9 @@ fetcher.solve_challenge_manually("https://example.com/")
 - 普通浏览器正常 → 是自动化浏览器指纹被识别：浏览器层会优先使用**本机
   真实 Chrome**（未安装则回退自带 Chromium）并持久化用户配置
   （`browser_profile/`）以累积 CF 信任；安装真实 Google Chrome 后重试
-  明显改善。仍未通过时先 `solve_challenge_manually()` 过一次。
+  明显改善。仍被秒关（block 页）时执行 **`pip install patchright`**——
+  浏览器层自动改用这一反检测内核（Playwright 的补丁分支，API 完全一致，
+  无需改任何代码），之后先 `solve_challenge_manually()` 过一次。
 
 **Q3：总是 429 / `RateLimitedError`？**
 

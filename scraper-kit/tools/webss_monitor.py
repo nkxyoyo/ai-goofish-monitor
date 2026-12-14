@@ -7,6 +7,7 @@
 
 结构与用法参考 search_copy_2.py，保持一致，方便阅读。
 """
+import logging
 import re
 import sys
 import time
@@ -359,6 +360,11 @@ class ClipboardMonitor:
 
 
 if __name__ == "__main__":
+    # 打开组件日志：能看到命中的 Tier、Chrome 是否可用、引擎选择等信息
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
     # 设置要搜索的路径（请修改为您需要的路径）
     search_paths = [
         r"C:/Users/xiepy/Downloads",  # 示例路径，请修改

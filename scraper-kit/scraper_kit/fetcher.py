@@ -175,13 +175,22 @@ class TieredFetcher:
     # ------------------------------------------------------------------ #
 
     def _browser_fetch(self, url: str, manual: bool) -> str:
+        # 优先使用 patchright（Playwright 的反检测补丁分支，API 完全一致，
+        # 可显著降低被 Cloudflare 识别为自动化的概率）；未安装时用常规 playwright
         try:
-            from playwright.sync_api import sync_playwright
-        except ImportError as exc:
-            raise ChallengeBlockedError(
-                "未安装 playwright，无法通过 Cloudflare 验证。"
-                "请执行: pip install playwright && playwright install chromium"
-            ) from exc
+            from patchright.sync_api import sync_playwright
+            engine = "patchright"
+        except ImportError:
+            try:
+                from playwright.sync_api import sync_playwright
+                engine = "playwright"
+            except ImportError as exc:
+                raise ChallengeBlockedError(
+                    "未安装 playwright，无法通过 Cloudflare 验证。"
+                    "请执行: pip install playwright && playwright install chromium"
+                    "（推荐再 pip install patchright 获得反检测内核）"
+                ) from exc
+        logger.info("浏览器引擎: %s", engine)
 
         wait = self.config.manual_wait_seconds if manual else self.config.challenge_wait_seconds
         headless = self.config.headless and not manual  # 手动模式必须可见
